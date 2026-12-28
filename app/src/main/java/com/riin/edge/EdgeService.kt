@@ -1,5 +1,6 @@
 package com.riin.edge
 
+import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,6 +11,9 @@ import android.graphics.Rect
 import android.os.Build
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
+import android.view.animation.DecelerateInterpolator
+import androidx.compose.runtime.Composable
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import androidx.compose.runtime.getValue
@@ -26,8 +30,9 @@ class EdgeService : LifecycleService(), SavedStateRegistryOwner {
     private val savedState = SavedStateRegistryController.create(this)
     override val savedStateRegistry get() = savedState.savedStateRegistry
     private val windows by lazy { getSystemService(WindowManager::class.java) }
-    private var view: ComposeView? = null
-    private var open by mutableStateOf(false)
+    private var handle: ComposeView? = null
+    private var panel: ComposeView? = null
+    private var slider: ValueAnimator? = null
     private var style by mutableStateOf(Style())
 
     override fun onCreate() {
@@ -43,46 +48,67 @@ class EdgeService : LifecycleService(), SavedStateRegistryOwner {
             return START_NOT_STICKY
         }
         style = loadStyle()
-        view?.let { windows.updateViewLayout(it, params()) } ?: attach()
+        handle?.let { windows.updateViewLayout(it, handleParams()) } ?: run {
+            handle = compose { HandleContent(style, ::openPanel, ::move) }.also {
+                // Tanpa exclusion, gesture "kembali" Android merebut geseran di tepi layar
+                it.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height))
+                    }
+                }
+                windows.addView(it, handleParams())
+            }
+        }
         running = true
         return START_STICKY
     }
 
-    private fun attach() {
-        view = ComposeView(this).also {
-            it.setViewTreeLifecycleOwner(this)
-            it.setViewTreeSavedStateRegistryOwner(this)
-            it.setContent { EdgeContent(open, style, ::show, ::move) }
-            // Tanpa exclusion, gesture "kembali" Android merebut geseran di tepi layar
-            it.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-                if (Build.VERSION.SDK_INT >= 29) {
-                    v.systemGestureExclusionRects = listOf(Rect(0, 0, v.width, v.height))
-                }
-            }
-            windows.addView(it, params())
-        }
+    private fun compose(content: @Composable () -> Unit) = ComposeView(this).also {
+        it.setViewTreeLifecycleOwner(this)
+        it.setViewTreeSavedStateRegistryOwner(this)
+        it.setContent(content)
     }
 
-    private fun show(value: Boolean) {
-        open = value
-        view?.let { windows.updateViewLayout(it, params()) }
+    // Panel memakai window sendiri, karena mengubah ukuran window pegangan membuat tampilan melompat
+    private fun openPanel() {
+        if (panel != null) return
+        panel = compose { PanelContent(style, ::closePanel) }.also {
+            windows.addView(it, params(LayoutParams.MATCH_PARENT))
+        }
+        handle?.visibility = View.INVISIBLE
+    }
+
+    private fun closePanel() {
+        panel?.let { windows.removeView(it) }
+        panel = null
+        handle?.visibility = View.VISIBLE
     }
 
     private fun move(deltaDp: Float) {
+        val from = handleParams().y
         style = style.copy(y = (style.y + deltaDp).coerceIn(-300f, 300f))
         saveStyle(style)
-        view?.let { windows.updateViewLayout(it, params()) }
+        val params = handleParams()
+        slider?.cancel()
+        slider = ValueAnimator.ofInt(from, params.y).apply {
+            duration = 280
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { animator ->
+                params.y = animator.animatedValue as Int
+                handle?.let { windows.updateViewLayout(it, params) }
+            }
+            start()
+        }
     }
 
-    private fun params(): LayoutParams {
-        val size = if (open) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT
-        return LayoutParams(
-            size, size, LayoutParams.TYPE_APPLICATION_OVERLAY,
-            LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = (if (style.left) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
-            if (!open) y = (style.y * resources.displayMetrics.density).toInt()
-        }
+    private fun params(size: Int) = LayoutParams(
+        size, size, LayoutParams.TYPE_APPLICATION_OVERLAY,
+        LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
+    )
+
+    private fun handleParams() = params(LayoutParams.WRAP_CONTENT).apply {
+        gravity = (if (style.left) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+        y = (style.y * resources.displayMetrics.density).toInt()
     }
 
     private fun goForeground() {
@@ -101,8 +127,10 @@ class EdgeService : LifecycleService(), SavedStateRegistryOwner {
     }
 
     override fun onDestroy() {
-        view?.let { windows.removeViewImmediate(it) }
-        view = null
+        slider?.cancel()
+        closePanel()
+        handle?.let { windows.removeViewImmediate(it) }
+        handle = null
         running = false
         super.onDestroy()
     }

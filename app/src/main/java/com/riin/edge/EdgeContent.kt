@@ -3,6 +3,10 @@ package com.riin.edge
 import android.content.Intent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,17 +37,26 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+// Ikon disimpan agar pembukaan berikutnya langsung beranimasi
+private var cache: List<AppEntry>? = null
+
+private fun Modifier.entrance(index: Int, progress: () -> Float) = graphicsLayer {
+    val t = (progress() * 1.6f - index.coerceAtMost(7) * 0.08f).coerceIn(0f, 1f)
+    alpha = t
+    scaleX = 0.7f + 0.3f * t
+    scaleY = scaleX
+}
+
 @Composable
-fun EdgeContent(open: Boolean, style: Style, show: (Boolean) -> Unit, move: (Float) -> Unit) {
+fun HandleContent(style: Style, open: () -> Unit, move: (Float) -> Unit) {
     val haptic = LocalHapticFeedback.current
     val current by rememberUpdatedState(style)
     val reveal = {
         if (current.vibrate) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        show(true)
+        open()
     }
     val edge = if (style.left) Alignment.CenterStart else Alignment.CenterEnd
-    if (!open) {
-        Box(
+    Box(
             Modifier.size(maxOf(20f, style.width).dp, (style.height + 30).dp)
                 .pointerInput(Unit) {
                     var x = 0f
@@ -68,24 +81,34 @@ fun EdgeContent(open: Boolean, style: Style, show: (Boolean) -> Unit, move: (Flo
                     .background(Color(handleColors[style.color]).copy(alpha = style.alpha))
             )
         }
-        return
-    }
+}
 
+@Composable
+fun PanelContent(style: Style, closed: () -> Unit) {
+    val edge = if (style.left) Alignment.CenterStart else Alignment.CenterEnd
     val context = LocalContext.current
-    val apps by produceState(emptyList<AppEntry>()) {
+    val apps by produceState(cache) {
         value = withContext(Dispatchers.IO) {
             val order = context.favorites
             val byId = context.loadApps(order.toSet()).associateBy { it.id }
             order.mapNotNull(byId::get)
         }
+        cache = value
     }
-    val slide = remember { Animatable(1f) }
-    LaunchedEffect(Unit) { slide.animateTo(0f, spring(dampingRatio = 0.8f)) }
-
-    val close = { action: () -> Unit ->
-        show(false)
-        action()
+    val progress = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // Panel baru masuk setelah ikon siap supaya lebarnya tidak berubah di tengah animasi
+    LaunchedEffect(apps != null, closing) {
+        val action = closing
+        if (action != null) {
+            progress.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
+            action()
+            closed()
+        } else if (apps != null) {
+            progress.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 380f))
+        }
     }
+    val close: (() -> Unit) -> Unit = { action -> if (closing == null) closing = action }
     val tools = listOf<Pair<ImageVector, () -> Unit>>(
         Icons.Rounded.FlashlightOn to { context.toggleTorch() },
         Icons.Rounded.VolumeUp to { context.volume(AudioManager.ADJUST_RAISE) },
@@ -104,14 +127,17 @@ fun EdgeContent(open: Boolean, style: Style, show: (Boolean) -> Unit, move: (Flo
     val capsule = Modifier.heightIn(max = 480.dp).clip(RoundedCornerShape(36.dp))
         .background(Color(0xFF000000)).padding(12.dp)
 
-    Box(Modifier.fillMaxSize().clickable(null, null) { show(false) }) {
+    Box(Modifier.fillMaxSize()
+        .drawBehind { drawRect(Color.Black, alpha = (progress.value * 0.35f).coerceIn(0f, 1f)) }
+        .clickable(null, null) { close {} }) {
         // Arah LTR/RTL dibalik agar kolom aplikasi selalu menempel di sisi pegangan
         val order = if (style.left) LayoutDirection.Rtl else LayoutDirection.Ltr
         CompositionLocalProvider(LocalLayoutDirection provides order) {
             Row(
                 Modifier.align(edge)
                     .graphicsLayer {
-                        translationX = slide.value * size.width * if (style.left) -1 else 1
+                        translationX = (1f - progress.value) * (size.width + 16.dp.toPx()) *
+                            if (style.left) -1 else 1
                     }
                     .padding(end = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -122,8 +148,12 @@ fun EdgeContent(open: Boolean, style: Style, show: (Boolean) -> Unit, move: (Flo
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    items(tools) { (icon, action) ->
-                        Icon(icon, null, Modifier.size(28.dp).clickable { action() }, tint = Color(0xFFF5F5F7))
+                    itemsIndexed(tools) { index, (icon, action) ->
+                        Icon(
+                            icon, null,
+                            Modifier.size(28.dp).entrance(index) { progress.value }.clickable { action() },
+                            tint = Color(0xFFF5F5F7)
+                        )
                     }
                 }
                 LazyColumn(
@@ -131,10 +161,10 @@ fun EdgeContent(open: Boolean, style: Style, show: (Boolean) -> Unit, move: (Flo
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    items(apps, key = { it.id }) { app ->
+                    itemsIndexed(apps.orEmpty(), key = { _, app -> app.id }) { index, app ->
                         Image(
                             app.icon, app.label,
-                            Modifier.size(52.dp).clickable { close { context.openFloating(app.component) } }
+                            Modifier.size(52.dp).entrance(index) { progress.value }.clickable { close { context.openFloating(app.component) } }
                         )
                     }
                 }
