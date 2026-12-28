@@ -28,6 +28,7 @@ class EdgeService : LifecycleService(), SavedStateRegistryOwner {
     private val windows by lazy { getSystemService(WindowManager::class.java) }
     private var view: ComposeView? = null
     private var open by mutableStateOf(false)
+    private var style by mutableStateOf(Style())
 
     override fun onCreate() {
         savedState.performRestore(null)
@@ -41,7 +42,8 @@ class EdgeService : LifecycleService(), SavedStateRegistryOwner {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (view == null) attach()
+        style = loadStyle()
+        view?.let { windows.updateViewLayout(it, params()) } ?: attach()
         running = true
         return START_STICKY
     }
@@ -50,7 +52,7 @@ class EdgeService : LifecycleService(), SavedStateRegistryOwner {
         view = ComposeView(this).also {
             it.setViewTreeLifecycleOwner(this)
             it.setViewTreeSavedStateRegistryOwner(this)
-            it.setContent { EdgeContent(open, ::show) }
+            it.setContent { EdgeContent(open, style, ::show, ::move) }
             // Tanpa exclusion, gesture "kembali" Android merebut geseran di tepi layar
             it.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                 if (Build.VERSION.SDK_INT >= 29) {
@@ -66,12 +68,21 @@ class EdgeService : LifecycleService(), SavedStateRegistryOwner {
         view?.let { windows.updateViewLayout(it, params()) }
     }
 
+    private fun move(deltaDp: Float) {
+        style = style.copy(y = (style.y + deltaDp).coerceIn(-300f, 300f))
+        saveStyle(style)
+        view?.let { windows.updateViewLayout(it, params()) }
+    }
+
     private fun params(): LayoutParams {
         val size = if (open) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT
         return LayoutParams(
             size, size, LayoutParams.TYPE_APPLICATION_OVERLAY,
             LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+        ).apply {
+            gravity = (if (style.left) Gravity.START else Gravity.END) or Gravity.CENTER_VERTICAL
+            if (!open) y = (style.y * resources.displayMetrics.density).toInt()
+        }
     }
 
     private fun goForeground() {

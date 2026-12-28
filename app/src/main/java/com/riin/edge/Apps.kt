@@ -18,7 +18,10 @@ data class AppEntry(val label: String, val component: ComponentName, val icon: I
 }
 
 val Context.prefs get() = getSharedPreferences("edge", Context.MODE_PRIVATE)
-val Context.favorites: Set<String> get() = prefs.getStringSet("apps", null).orEmpty()
+// Urutan disimpan sebagai baris teks, data lama berupa set tetap terbaca
+val Context.favorites: List<String>
+    get() = prefs.getString("order", null)?.lines()?.filter { it.isNotBlank() }
+        ?: prefs.getStringSet("apps", null).orEmpty().toList()
 
 fun Context.loadApps(only: Set<String>? = null): List<AppEntry> {
     val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
