@@ -1,3 +1,5 @@
+<img src="docs/icon.svg" width="96">
+
 # Edge Panel
 
 [![Build APK](https://github.com/constreii/edge-panel/actions/workflows/build.yml/badge.svg)](https://github.com/constreii/edge-panel/actions/workflows/build.yml)
