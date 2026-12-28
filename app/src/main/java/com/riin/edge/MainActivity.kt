@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
                         val service = Intent(this@MainActivity, EdgeService::class.java)
                         if (it) startForegroundService(service) else stopService(service)
                         active = it
+                        prefs.edit().putBoolean("enabled", it).apply()
                     })
                 }
             }
