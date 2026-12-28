@@ -59,6 +59,7 @@ class EdgeService : LifecycleService(), SavedStateRegistryOwner {
                 windows.addView(it, handleParams())
             }
         }
+        if (intent?.getBooleanExtra("open", false) == true) openPanel()
         running = true
         return START_STICKY
     }

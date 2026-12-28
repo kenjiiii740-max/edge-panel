@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
                     })
                 }
             }
+            item { AssistSettings() }
             item { Text("Pegangan", color = Color(0xFF8E8E93)) }
             item {
                 Toggle("Di sisi kiri", style.left) { style = style.copy(left = it); commit() }
